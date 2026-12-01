@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 from .. import db
-from ..config import Config
+from ..config import Config, domain_matches
 
 METHODS = [
     # id, module(s), label, replaces, source, requirement-check
@@ -63,7 +63,7 @@ def matrix(cfg: Config) -> dict:
                 status = "not run"
             if mid == "ads" and n and not (req and req()):
                 status = "partial"  # pixels only, no library confirmation
-            blk = [b for b in blocked if any((b["host"] or "").endswith(h) for h in own_hosts)] if mid in ("radar", "subdomains") else []
+            blk = [b for b in blocked if any(domain_matches(b["host"] or "", h) for h in own_hosts)] if mid in ("radar", "subdomains") else []
             row["cells"][mid] = {"status": status, "facts": n, "last": last, "blocked": sum(b["n"] for b in blk)}
         out.append(row)
     return {"methods": [{"id": m[0], "label": m[2], "replaces": m[3], "source": m[4]} for m in METHODS],

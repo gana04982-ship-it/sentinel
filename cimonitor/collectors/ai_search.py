@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 import requests
 
 from .. import db
-from ..config import Config, Question
+from ..config import Config, Question, domain_matches
 
 log = logging.getLogger(__name__)
 SYSTEM = "Answer as a helpful search assistant. Name specific vendors and products where relevant."
@@ -179,8 +179,9 @@ def score(cfg: Config, answer: str, cites: list[dict]) -> dict:
     found = []
     for e in cfg.entities:
         pos = mentions(e, answer or "")
-        doms = [c["url"] for c in cites if c.get("url") and
-                any((c.get("domain") or urlparse(c["url"]).netloc).endswith(d) for d in e.domains)]
+        doms = [c["url"] for c in cites if c.get("url") and (
+            host := (c.get("domain") or urlparse(c["url"]).hostname or "")
+        ) and any(domain_matches(host, d) for d in e.domains)]
         found.append({"id": e.id, "pos": pos[0] if pos else None, "count": len(pos), "cited": len(doms)})
     ranked = sorted((f for f in found if f["pos"] is not None), key=lambda f: f["pos"])
     for i, f in enumerate(ranked, 1):

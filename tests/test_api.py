@@ -77,3 +77,24 @@ def test_demo_data_loads_and_every_page_reads_it(monkeypatch):
     for url in ["/api/overview", "/api/events", "/api/visibility", "/api/coverage", "/api/radar", "/api/digests/preview"]:
         assert c.get(url).status_code == 200, url
     assert c.get("/api/events").json()
+
+
+def test_visibility_unknown_run_id_and_coverage_domain_boundary():
+    from cimonitor import db
+    with db.connect() as con:
+        db.insert(con, "ai_results", {
+            "run_id": "r1", "run_at": db.now(), "engine": "perplexity", "model": "sonar",
+            "question_id": "q01", "question": "q", "answer": "HiddenLayer", "citations": [],
+            "mentions": {}, "brand_rank": None, "error": None, "accuracy": None,
+        })
+        db.insert(con, "guard_log", {
+            "ts": db.now(), "host": "malice.io", "url": "https://malice.io/",
+            "action": "blocked", "reason": "robots",
+        })
+    c = client()
+    r = c.get("/api/visibility?run_id=does-not-exist")
+    assert r.status_code == 200
+    assert r.json()["latest"] is None and len(r.json()["runs"]) == 1
+    cov = c.get("/api/coverage").json()
+    alice = next(row for row in cov["rows"] if row["competitor"] == "alice")
+    assert alice["cells"]["radar"]["blocked"] == 0 and alice["cells"]["subdomains"]["blocked"] == 0

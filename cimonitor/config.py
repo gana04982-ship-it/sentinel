@@ -116,6 +116,13 @@ def clean_domain(d: str) -> str:
     return re.sub(r"^[a-z]+://", "", str(d).strip().lower()).split("/")[0]
 
 
+def domain_matches(host: str, domain: str) -> bool:
+    """True when host equals domain or is a subdomain of it (case-insensitive, port-free)."""
+    h = (host or "").split(":", 1)[0].strip().lower().rstrip(".")
+    d = clean_domain(domain).split(":", 1)[0].rstrip(".")
+    return bool(h and d and (h == d or h.endswith("." + d)))
+
+
 def entity_from(c: dict, source="config") -> Entity:
     return Entity(
         id=c["id"], name=c["name"], color=c.get("color", "#888"), tier=c.get("tier", "primary"),

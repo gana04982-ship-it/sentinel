@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
 from . import db, facts
-from .config import Config
+from .config import Config, domain_matches
 from .signatures import CATEGORIES
 
 SEV_WEIGHT = {"critical": 10, "high": 5, "medium": 2, "low": 1, "noise": 0, "info": 0}
@@ -115,8 +115,9 @@ NO_ANSWER = "[No AI Overview shown"  # Google showed no AI Overview: nothing to 
 
 
 def _dom(c: dict) -> str:
-    d = (c.get("domain") or urlparse(c.get("url") or "").netloc).removeprefix("www.")
-    return "" if d in REDIRECT_HOSTS else d
+    raw = c.get("domain") or urlparse(c.get("url") or "").hostname or ""
+    d = raw.split(":", 1)[0].strip().lower().rstrip(".").removeprefix("www.")
+    return "" if any(domain_matches(d, r) for r in REDIRECT_HOSTS) else d
 
 
 def _cell(rows: list[dict], entity: str) -> dict:
@@ -142,6 +143,9 @@ def visibility(cfg: Config, con, run_id: str | None = None) -> dict:
         return empty
     complete = [r for r in runs if r["complete"]]
     run_id = run_id or (complete or runs)[-1]["run_id"]
+    run_row = next((r for r in runs if r["run_id"] == run_id), None)
+    if run_row is None:
+        return {**empty, "runs": runs}
     res = [r for r in db.rows(con.execute("SELECT * FROM ai_results WHERE run_id=? AND error IS NULL", (run_id,)))
            if not (r["answer"] or "").startswith(NO_ANSWER)]
     ids = [e.id for e in cfg.entities]
@@ -179,13 +183,13 @@ def visibility(cfg: Config, con, run_id: str | None = None) -> dict:
     # Source gaps: third-party domains cited in answers that name a competitor but not us. Vendors' own sites aren't
     # somewhere we can earn coverage, so every tracked company's domains are left out.
     gap = Counter()
-    vendor_domains = tuple({d for e in [*cfg.entities, *cfg.competitors] for d in e.domains}) or ("__none__",)
+    vendor_domains = tuple({d.removeprefix("www.") for e in [*cfg.entities, *cfg.competitors] for d in e.domains if d})
     for r in res:
         m = r["mentions"] or {}
         if not (m.get("__brand__") or {}).get("mentioned") and any((v or {}).get("mentioned") for k, v in m.items() if k != "__brand__"):
             for c in r["citations"] or []:
                 d = _dom(c)
-                if d and not d.endswith(vendor_domains):
+                if d and not any(domain_matches(d, vd) for vd in vendor_domains):
                     gap[d] += 1
     acc = [r["accuracy"] for r in res if isinstance(r.get("accuracy"), dict)]
     accuracy = None
@@ -195,7 +199,7 @@ def visibility(cfg: Config, con, run_id: str | None = None) -> dict:
                     "issues": [i for a in acc for i in a.get("issues", [])][:20]}
     engines = sorted({r["engine"] for r in res})
     measured = unbranded(res)
-    latest = {**next(r for r in runs if r["run_id"] == run_id), "measured": len(measured),
+    latest = {**run_row, "measured": len(measured),
               "no_answer": con.execute("SELECT COUNT(*) FROM ai_results WHERE run_id=? AND error IS NULL AND answer LIKE ?",
                                        (run_id, NO_ANSWER + "%")).fetchone()[0],
               "branded_excluded": sorted(branded) if len(measured) < len(res) else [],

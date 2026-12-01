@@ -59,6 +59,43 @@ def test_ai_scoring_ranks_by_first_mention():
     assert s["__brand__"]["mentioned"] is False
 
 
+def test_ai_scoring_domain_boundaries_and_url_normalization():
+    from cimonitor.collectors.ai_search import score
+    c = cfg()
+    cites = [
+        {"url": "https://WWW.HIDDENLAYER.COM:443/blog"},
+        {"url": "https://docs.alice.io/guide"},
+        {"url": "https://malice.io/research"},
+        {"url": "https://notlakera.ai/post"},
+    ]
+    s = score(c, "HiddenLayer, Alice, Lakera Guard.", cites)
+    assert s["hiddenlayer"]["cited"] == 1
+    assert s["alice"]["cited"] == 1
+    assert s["lakera"]["cited"] == 0
+
+
+def test_visibility_source_gaps_and_unknown_run_id():
+    from cimonitor import db, insights
+    c = cfg()
+    cites = [
+        {"url": "https://WWW.HIDDENLAYER.COM:443/x"},
+        {"url": "https://malice.io/article"},
+        {"url": "https://WWW.OWASP.ORG:443/llm-top-10"},
+    ]
+    with db.connect() as con:
+        for q in c.questions:
+            db.insert(con, "ai_results", {
+                "run_id": "run1", "run_at": db.now(), "engine": "perplexity", "model": "sonar",
+                "question_id": q.id, "question": q.text, "answer": "HiddenLayer", "citations": cites,
+                "mentions": {"hiddenlayer": {"mentioned": True, "rank": 1}},
+                "brand_rank": None, "error": None, "accuracy": None,
+            })
+        vis = insights.visibility(c, con)
+        missing = insights.visibility(c, con, run_id="missing-run")
+    assert {g["domain"] for g in vis["source_gaps"]} == {"malice.io", "owasp.org"}
+    assert missing["latest"] is None and len(missing["runs"]) == 1
+
+
 def test_schedule_parsing():
     from cimonitor.jobs import next_due
     now = datetime(2026, 10, 14, 9, 0)  # Wednesday
